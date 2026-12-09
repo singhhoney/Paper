@@ -929,6 +929,7 @@ export function heartbeatService(
     getActiveRunIssueControlForAgent,
     getActiveRunForAgent,
     getQueuedAssignmentRunForIssue,
+    getLiveRunForIssue,
     getActiveRunIssueSummaryForAgent,
   } = createHeartbeatRunState(db);
   const {
@@ -4951,6 +4952,8 @@ export function heartbeatService(
     getActiveRunForAgent,
 
     getQueuedAssignmentRunForIssue,
+
+    getLiveRunForIssue,
 
     getActiveRunIssueSummaryForAgent,
   };
