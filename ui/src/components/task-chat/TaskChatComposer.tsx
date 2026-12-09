@@ -88,6 +88,8 @@ import { TaskChatPausedTakeover, type TaskComposerPause } from "./TaskChatPaused
 import { ComposerImageAttachments, type ComposerImageAttachment } from "./ComposerImageAttachments";
 import { ComposerRunSettingsPicker } from "./ComposerRunSettingsPicker";
 import { TaskChatComposerBar } from "./TaskChatComposerBar";
+import { ComposerTouchHistoryMenu, useTouchHistoryPanel } from "./ComposerTouchHistoryMenu";
+import { useTaskChatInputHistory, type TaskChatHistorySource } from "./useTaskChatInputHistory";
 import { ComposerAddMenu, ComposerModeChip, ComposerPrivacyChip } from "./ComposerAddMenu";
 import { supportsComposerModel, type ComposerRunSettings } from "./composer-run-settings";
 import { useCoordinatorPresentation } from "@/components/coordinator/CoordinatorPresentation";
@@ -147,6 +149,7 @@ interface TaskChatComposerProps {
     onRunSettingsChange: (settings: ComposerRunSettings | null) => void;
   };
   confirmedSubmissionIds?: ReadonlySet<string>;
+  inputHistorySource?: TaskChatHistorySource;
   onStop?: () => Promise<void>;
   confirmedStoppedRunIds?: ReadonlySet<string>;
   stopPending?: boolean;
@@ -344,6 +347,7 @@ export function TaskChatComposer({
   onAdd,
   creation,
   confirmedSubmissionIds,
+  inputHistorySource,
   onStop,
   confirmedStoppedRunIds,
   stopPending = false,
@@ -469,7 +473,21 @@ export function TaskChatComposer({
   const markRequestUnbound = useRequestOwnerBinding({
     draftKey, owner: draftOwner, uncertainSubmission, setUncertainSubmission, pendingDraftRef,
   });
+  const inputHistoryScope = inputHistorySource?.scope;
+  const historyAvailable = Boolean(inputHistoryScope && draftOwner === inputHistoryScope.userId &&
+    !creation && !disabled && !pause && !queuedEdit && !submitting && !uncertainSubmission && !takeover);
+  const touchHistoryKey = mobile && historyAvailable && inputHistoryScope
+    ? JSON.stringify([inputHistoryScope.companyId, inputHistoryScope.issueId, inputHistoryScope.userId, draftKey])
+    : null;
+  const historyPanel = useTouchHistoryPanel(touchHistoryKey);
+  const inputHistory = useTaskChatInputHistory(inputHistoryScope,
+    historyAvailable && attachments.length === 0 && body === "",
+    inputHistorySource?.queuedIds, inputHistorySource?.comments, inputHistorySource?.liveBoundary,
+    inputHistorySource?.activity, historyPanel.listEnabled);
+  const editorBody = inputHistory.active?.body ?? body;
+
   function changeBody(value: string) {
+    inputHistory.cancel();
     bodyRef.current = value;
     if (creation) {
       creation.onChange(value);
@@ -861,7 +879,7 @@ export function TaskChatComposer({
     !queuedEdit &&
     Boolean(onStop || stopControl.stopping);
   const hasDraftContent =
-    body.trim().length > 0 || attachments.length > 0;
+    editorBody.trim().length > 0 || attachments.length > 0;
   const showStop =
     canShowStop &&
     !submitting &&
@@ -927,7 +945,8 @@ export function TaskChatComposer({
       setUncertainSubmission(retained);
       return;
     }
-    const submittedBody = bodyRef.current;
+    const submittedBody = inputHistory.active?.body ?? bodyRef.current;
+    inputHistory.cancel();
     const submittedAttachments = attachmentsRef.current;
     const submittedAssignee = pendingAssigneeRef.current;
     const submittedModeGeneration = modeChoiceGeneration.current;
@@ -1482,11 +1501,12 @@ export function TaskChatComposer({
               if (image) retryUpload(image);
             }}
           />
-          <div data-testid="task-chat-composer-input">
+          <div data-testid="task-chat-composer-input" onFocusCapture={inputHistory.prefetch}>
             <MarkdownEditor
               ref={editorRef}
-              value={body}
+              value={editorBody}
               onChange={changeBody}
+              onInputHistory={inputHistorySource ? inputHistory.move : undefined}
               placeholder={
                 disabled
                   ? (disabledReason ?? "Composer disabled")
@@ -1513,6 +1533,12 @@ export function TaskChatComposer({
               }
             />
           </div>
+
+          {inputHistory.error ? (
+            <p className="px-1 text-xs text-destructive" role="alert">
+              {describeError(inputHistory.error, { action: "load earlier comments" }).body} Press Up to retry.
+            </p>
+          ) : null}
 
           {actionError ? (
             <div className="flex items-start gap-1 px-1">
@@ -1634,6 +1660,10 @@ export function TaskChatComposer({
               triggerTestId="task-chat-composer-add"
               menuTestId="task-chat-composer-add-menu"
             />
+            {touchHistoryKey ? (
+              <ComposerTouchHistoryMenu historyKey={touchHistoryKey} panel={historyPanel}
+                inputHistory={inputHistory} editorRef={editorRef} />
+            ) : null}
             {creation?.privacy?.private ? <ComposerPrivacyChip inherited={creation.privacy.inherited} onRemove={() => creation.privacy!.onChange(false)} disabled={disabled} /> : null}
             {queuedEdit ? (
               <span className="px-1 text-xs font-medium text-muted-foreground">
@@ -1757,7 +1787,7 @@ export function TaskChatComposer({
                     uploadPending ||
                     uploadFailed ||
                     Boolean(creation?.submitDisabled) ||
-                    (body.trim().length === 0 && attachedRefs.length === 0 && !creation?.canSubmitWithoutBody)
+                    (editorBody.trim().length === 0 && attachedRefs.length === 0 && !creation?.canSubmitWithoutBody)
               }
               title={
                 showStop
